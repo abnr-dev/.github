@@ -7,7 +7,7 @@ workflow templates. Owned by DevOps (Bruno).
 
 ### `node-ci.yml` — Node.js / TypeScript CI
 
-Runs **install → prisma generate (if present) → lint → typecheck → test → build**
+Runs **gitleaks (secrets) → osv-scanner (vulnerable deps) → install → prisma generate (if present) → lint → typecheck → test → build**
 in a single job on `ubuntu-latest`.
 
 Key behaviors:
@@ -20,6 +20,11 @@ Key behaviors:
 - **Prisma support**: if `prisma/schema.prisma` exists, `npx prisma generate` runs
   before typecheck/build.
 - **Dependency caching** via `actions/setup-node` whenever a lockfile is committed.
+- **Security baseline**: gitleaks scans the checked-out files for committed secrets (output redacted);
+  osv-scanner checks every lockfile against the OSV vulnerability database. Both binaries are
+  downloaded at a fixed version and verified against a fixed SHA-256.
+- **Least privilege**: the workflow runs with `permissions: contents: read`, checkout does not keep
+  the token, and all third-party actions are pinned to full commit SHAs.
 
 #### Usage
 
@@ -38,9 +43,12 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
   ci:
-    uses: abnr-dev/.github/.github/workflows/node-ci.yml@main
+    uses: abnr-dev/.github/.github/workflows/node-ci.yml@<commit-sha> # v1
 ```
 
 Or pick "ABNR Node CI" from the **Actions → New workflow** page — the starter
@@ -57,13 +65,16 @@ template in [`workflow-templates/`](workflow-templates/) generates this file for
 | `run-tests` | boolean | `true` | Run `npm run test` |
 | `run-build` | boolean | `true` | Run `npm run build` |
 | `copy-env-example` | boolean | `false` | Copy `.env.example` → `.env` before the build (for builds that read env at build time) |
+| `run-gitleaks` | boolean | `true` | Fail on secrets committed in the checked-out files |
+| `run-osv-scanner` | boolean | `true` | Scan lockfiles for known vulnerabilities |
+| `osv-fail-on-vuln` | boolean | `true` | Fail when osv-scanner finds something; set `false` (warning only) while a repo works through its backlog |
 
 Example with overrides:
 
 ```yaml
 jobs:
   ci:
-    uses: abnr-dev/.github/.github/workflows/node-ci.yml@main
+    uses: abnr-dev/.github/.github/workflows/node-ci.yml@<commit-sha> # v1
     with:
       node-version: "22"
       run-build: false          # build needs real secrets; deploy workflow covers it
@@ -72,9 +83,12 @@ jobs:
 
 #### Versioning
 
-`@main` is the moving target every repo should normally track. If a breaking
-change to the template is ever needed, it will be tagged (e.g. `@v1`) and
-announced before merging to `main`.
+**Never call this workflow `@main`.** A change here would otherwise change the CI of
+every repo at once. Pin the full commit SHA of a release tag (`v1`, `v1.1`, …) and keep
+the tag in a comment, e.g. `node-ci.yml@<sha> # v1`; Dependabot (`github-actions`
+ecosystem) can then propose updates as normal PRs. The starter template uses the `v1`
+tag because it cannot know the SHA; replace it with the SHA when you add it to a repo.
+Releases: merge to `main`, then tag (`git tag v1 <sha> && git push origin v1`).
 
 ## Conventions
 

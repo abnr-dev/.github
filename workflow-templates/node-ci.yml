@@ -6,13 +6,16 @@ on:
   pull_request:
     branches: [$default-branch]
 
+permissions:
+  contents: read
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   ci:
-    uses: abnr-dev/.github/.github/workflows/node-ci.yml@main
+    uses: abnr-dev/.github/.github/workflows/node-ci.yml@v1  # better: pin the commit SHA of v1
     with:
       node-version: "20"
       # All steps below skip automatically if the npm script does not exist.
@@ -22,3 +25,7 @@ jobs:
       run-build: true
       # Set to true if "build" needs placeholder env vars from .env.example.
       copy-env-example: false
+      # Security baseline: secret scan + dependency vulnerability scan.
+      run-gitleaks: true
+      run-osv-scanner: true
+      osv-fail-on-vuln: true

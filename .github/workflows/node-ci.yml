@@ -3,7 +3,7 @@
 #
 #   jobs:
 #     ci:
-#       uses: abnr-dev/.github/.github/workflows/node-ci.yml@main
+#       uses: abnr-dev/.github/.github/workflows/node-ci.yml@<commit-sha>  # pin a SHA (or the v1 tag), never @main
 #
 # See README.md in this repo for all inputs and usage examples.
 name: Node CI (reusable)
@@ -39,16 +39,66 @@ on:
         description: Copy .env.example to .env before building (for builds that need placeholder env vars)
         type: boolean
         default: false
+      run-gitleaks:
+        description: Scan the checked-out files for committed secrets with gitleaks
+        type: boolean
+        default: true
+      run-osv-scanner:
+        description: Scan lockfiles for known vulnerable dependencies with osv-scanner
+        type: boolean
+        default: true
+      osv-fail-on-vuln:
+        description: Fail the job when osv-scanner finds a vulnerability (set false while a repo burns down its backlog)
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
 
 jobs:
   ci:
     name: lint / typecheck / test / build
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     defaults:
       run:
         working-directory: ${{ inputs.working-directory }}
     steps:
-      - uses: actions/checkout@v5
+      # Third-party actions are pinned to full commit SHAs (tag in the comment).
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+
+      # Security baseline (docs/cto-plan.md): secrets + vulnerable dependencies.
+      # Binaries are downloaded at a fixed version and checked against a fixed SHA-256.
+      - name: Secret scan (gitleaks)
+        if: inputs.run-gitleaks
+        env:
+          GITLEAKS_VERSION: "8.30.1"
+          GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+        run: |
+          f="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          curl -fsSL -o "$RUNNER_TEMP/$f" "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/$f"
+          echo "${GITLEAKS_SHA256}  $RUNNER_TEMP/$f" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$f" -C "$RUNNER_TEMP" gitleaks
+          "$RUNNER_TEMP/gitleaks" dir . --redact --no-banner --exit-code 1
+
+      - name: Dependency vulnerability scan (osv-scanner)
+        if: inputs.run-osv-scanner
+        env:
+          OSV_VERSION: "2.7.1"
+          OSV_SHA256: fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8
+          OSV_FAIL: ${{ inputs.osv-fail-on-vuln }}
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/osv-scanner" "https://github.com/google/osv-scanner/releases/download/v${OSV_VERSION}/osv-scanner_linux_amd64"
+          echo "${OSV_SHA256}  $RUNNER_TEMP/osv-scanner" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/osv-scanner"
+          if [ "$OSV_FAIL" = "true" ]; then
+            "$RUNNER_TEMP/osv-scanner" scan source -r .
+          else
+            "$RUNNER_TEMP/osv-scanner" scan source -r . || echo "::warning::osv-scanner found vulnerabilities (not failing: osv-fail-on-vuln=false)"
+          fi
 
       - name: Detect package manager
         id: pm
@@ -74,10 +124,10 @@ jobs:
 
       - name: Setup pnpm
         if: steps.pm.outputs.manager == 'pnpm'
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
 
       - name: Setup Node.js
-        uses: actions/setup-node@v5
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: ${{ inputs.node-version }}
           cache: ${{ steps.pm.outputs.cache }}
